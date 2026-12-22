@@ -3,6 +3,9 @@
  * Copyright 2025 Sira Pornsiriprasert <code@psira.me>
  */
 
+use crate::base::{Float, Source};
+use nalgebra::{Point3, Vector3};
+
 /// Estimated work at which distributing a collection's direct children is
 /// expected to repay Rayon scheduling and reduction overhead.
 #[cfg(any(feature = "rayon", test))]
@@ -17,6 +20,32 @@ pub(crate) const fn use_outer_parallel(
 ) -> bool {
     direct_child_count > 1
         && observer_count.saturating_mul(relative_complexity) > COLLECTION_RAYON_THRESHOLD
+}
+
+pub(super) fn add_batch<T: Float>(sum: &mut [Vector3<T>], batch: &[Vector3<T>]) {
+    for (total, value) in sum.iter_mut().zip(batch) {
+        *total += value;
+    }
+}
+
+pub(super) fn sum_batches<'a, T: Float, S: Source<T> + 'a>(
+    mut sources: impl Iterator<Item = &'a S>,
+    points: &[Point3<T>],
+) -> Vec<Vector3<T>> {
+    let Some(first) = sources.next() else {
+        return vec![Vector3::zeros(); points.len()];
+    };
+    let mut sum = first.compute_B_batch(points);
+    let Some(second) = sources.next() else {
+        return sum;
+    };
+    let mut scratch = second.compute_B_batch(points);
+    add_batch(&mut sum, &scratch);
+    for source in sources {
+        source.compute_B_batch_into(points, &mut scratch);
+        add_batch(&mut sum, &scratch);
+    }
+    sum
 }
 
 macro_rules! impl_group_compute_B {
@@ -55,43 +84,27 @@ macro_rules! impl_group_compute_B {
                 let use_parallel = auto;
 
                 if use_parallel {
-                    // Iterate over nodes directly to avoid collecting into a Vec.
-                    self.nodes
-                        .par_iter()
-                        .map(|node| node.component().compute_B_batch(points))
-                        .reduce(
-                            || vec![Vector3::zeros(); points.len()],
-                            |mut acc, child_batch| {
-                                acc.iter_mut()
-                                    .zip(child_batch)
-                                    .for_each(|(sum, b)| *sum += b);
-                                acc
-                            },
-                        )
-                } else {
-                    self.components()
-                        .fold(vec![Vector3::zeros(); points.len()], |mut acc, source| {
-                            let child_batch = source.compute_B_batch(points);
-                            acc.iter_mut()
-                                .zip(child_batch)
-                                .for_each(|(sum, b)| *sum += b);
-                            acc
+                    // Bound the number of scratch buffers while retaining
+                    // multiple tasks per worker for heterogeneous sources.
+                    let chunk = self.nodes.len().div_ceil(2 * rayon::current_num_threads());
+                    return self
+                        .nodes
+                        .par_chunks(chunk)
+                        .map(|nodes| {
+                            crate::collections::utils::sum_batches(
+                                nodes.iter().map(|node| node.component()),
+                                points,
+                            )
                         })
+                        .reduce_with(|mut sum, batch| {
+                            crate::collections::utils::add_batch(&mut sum, &batch);
+                            sum
+                        })
+                        .expect("parallel collections have multiple children");
                 }
             }
 
-            #[cfg(not(feature = "rayon"))]
-            {
-                // Standard sequential fold
-                self.components()
-                    .fold(vec![Vector3::zeros(); points.len()], |mut acc, source| {
-                        let child_batch = source.compute_B_batch(points);
-                        acc.iter_mut()
-                            .zip(child_batch)
-                            .for_each(|(sum, b)| *sum += b);
-                        acc
-                    })
-            }
+            crate::collections::utils::sum_batches(self.components(), points)
         }
     };
 }

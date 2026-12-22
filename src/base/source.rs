@@ -49,6 +49,16 @@ pub trait Source<T: RealField>: Transform<T> + Send + Sync + DynClone {
     #[cfg(feature = "alloc")]
     fn compute_B_batch(&self, points: &[Point3<T>]) -> alloc::vec::Vec<Vector3<T>>;
 
+    /// Overwrite a reusable output slice with one field per observer.
+    /// Panics if the input and output lengths differ. Custom sources can
+    /// override this to avoid allocating an intermediate batch.
+    #[allow(non_snake_case)]
+    #[cfg(feature = "alloc")]
+    fn compute_B_batch_into(&self, points: &[Point3<T>], out: &mut [Vector3<T>]) {
+        assert_eq!(points.len(), out.len());
+        out.clone_from_slice(&self.compute_B_batch(points));
+    }
+
     /// A default formatter that behaves like Display.
     /// Last argument is the indentation, which is for SourceAssembly support.
     /// Override this for custom printouts.
@@ -98,6 +108,7 @@ need_std!(
                 fn compute_B(&self, point: Point3<T>) -> Vector3<T>;
                 #[cfg(feature = "alloc")]
                 fn compute_B_batch(&self, points: &[Point3<T>]) -> Vec<Vector3<T>>;
+                fn compute_B_batch_into(&self, points: &[Point3<T>], out: &mut [Vector3<T>]);
                 fn relative_complexity(&self) -> usize;
             }
         );
