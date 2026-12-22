@@ -2,6 +2,16 @@
 
 ## 0.7
 
+### 0.7.4
+
+**Performance Improvements**
+
+- Reuse batch output buffers across source collection children and Rayon partitions, reducing temporary allocations during field accumulation ([#61](https://github.com/p-sira/magba/pull/61)).
+
+**API Improvements**
+
+- Add `Source::compute_B_batch_into()` to write fields into a caller-provided buffer, with a default implementation for custom sources ([#61](https://github.com/p-sira/magba/pull/61)).
+
 ### 0.7.3
 
 **Performance Improvements**
