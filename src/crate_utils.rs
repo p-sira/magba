@@ -427,17 +427,22 @@ macro_rules! define_source {
             fn compute_B_batch(&self, points: &[nalgebra::Point3<T>]) -> alloc::vec::Vec<nalgebra::Vector3<T>> {
                 let mut out = alloc::vec![nalgebra::Vector3::zeros(); points.len()];
 
+                self.compute_B_batch_into(points, &mut out);
+                out
+            }
+
+            #[cfg(feature = "alloc")]
+            fn compute_B_batch_into(&self, points: &[nalgebra::Point3<T>], out: &mut [nalgebra::Vector3<T>]) {
+                assert_eq!(points.len(), out.len());
                 concat_idents::concat_idents!(fn_name = $field_fn, _batch {
                     crate::fields::fn_name(
                         points,
                         self.position(),
                         self.orientation(),
                         $( $crate::crate_utils::define_source!(@pass_arg self.$arg $(, $is_value)?), )*
-                        &mut out,
+                        out,
                     );
                 });
-
-                out
             }
 
             // MARK: Display
